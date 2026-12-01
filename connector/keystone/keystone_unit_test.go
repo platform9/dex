@@ -210,7 +210,7 @@ func TestGetAllGroupsForUser_MultiScopeDispatch(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(testDiscard{}, nil))
 	info := &tokenInfo{User: userKeystone{ID: "u1", Name: "user1"}}
 
-	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "", info, logger)
+	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "", false, info, logger)
 	if err != nil {
 		t.Fatalf("getAllGroupsForUser error: %v", err)
 	}
@@ -280,7 +280,7 @@ func TestGetAllGroupsForUser_ProjectIDStillIncludesDomainAndSystemRoles(t *testi
 	logger := slog.New(slog.NewTextHandler(testDiscard{}, nil))
 	info := &tokenInfo{User: userKeystone{ID: "u1", Name: "user1"}}
 
-	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "proj-1", info, logger)
+	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "proj-1", false, info, logger)
 	if err != nil {
 		t.Fatalf("getAllGroupsForUser error: %v", err)
 	}
@@ -341,7 +341,7 @@ func TestGetAllGroupsForUser_ProjectIDExcludesOtherProjects(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(testDiscard{}, nil))
 	info := &tokenInfo{User: userKeystone{ID: "u1", Name: "user1"}}
 
-	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "proj-1", info, logger)
+	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "proj-1", false, info, logger)
 	if err != nil {
 		t.Fatalf("getAllGroupsForUser error: %v", err)
 	}
@@ -417,7 +417,7 @@ func TestGetAllGroupsForUser_HyphenatedRoleCannotSpoofProjectIDGroup(t *testing.
 	logger := slog.New(slog.NewTextHandler(testDiscard{}, nil))
 	info := &tokenInfo{User: userKeystone{ID: "u1", Name: "user1"}}
 
-	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "", info, logger)
+	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "", false, info, logger)
 	if err != nil {
 		t.Fatalf("getAllGroupsForUser error: %v", err)
 	}
@@ -519,7 +519,11 @@ func TestAuthenticate_DomainIDOverridesDefault(t *testing.T) {
 		Logger: logger,
 	}
 
-	if _, _, err := p.authenticate(t.Context(), "user1", "pass", connector.Scopes{DomainID: "request-domain"}); err != nil {
+	name, domain, err := p.resolveUserDomain(t.Context(), "user1", connector.Scopes{DomainID: "request-domain"}, noAdminToken(t))
+	if err != nil {
+		t.Fatalf("resolveUserDomain error: %v", err)
+	}
+	if _, _, err := p.authenticate(t.Context(), name, "pass", domain, ""); err != nil {
 		t.Fatalf("authenticate error: %v", err)
 	}
 
@@ -545,7 +549,11 @@ func TestAuthenticate_FallsBackToDefaultDomainWhenAbsent(t *testing.T) {
 		Logger: logger,
 	}
 
-	if _, _, err := p.authenticate(t.Context(), "user1", "pass", connector.Scopes{}); err != nil {
+	name, domain, err := p.resolveUserDomain(t.Context(), "user1", connector.Scopes{}, noAdminToken(t))
+	if err != nil {
+		t.Fatalf("resolveUserDomain error: %v", err)
+	}
+	if _, _, err := p.authenticate(t.Context(), name, "pass", domain, ""); err != nil {
 		t.Fatalf("authenticate error: %v", err)
 	}
 
@@ -570,7 +578,7 @@ func TestAuthenticate_MFACodeAddsTotpMethod(t *testing.T) {
 		Logger: logger,
 	}
 
-	if _, _, err := p.authenticate(t.Context(), "user1", "pass", connector.Scopes{DomainID: "request-domain", MFACode: "123456"}); err != nil {
+	if _, _, err := p.authenticate(t.Context(), "user1", "pass", domainKeystone{ID: "request-domain"}, "123456"); err != nil {
 		t.Fatalf("authenticate error: %v", err)
 	}
 
@@ -610,7 +618,7 @@ func TestAuthenticate_NoMFACodeOmitsTotp(t *testing.T) {
 		Logger: logger,
 	}
 
-	if _, _, err := p.authenticate(t.Context(), "user1", "pass", connector.Scopes{}); err != nil {
+	if _, _, err := p.authenticate(t.Context(), "user1", "pass", domainKeystone{ID: "default"}, ""); err != nil {
 		t.Fatalf("authenticate error: %v", err)
 	}
 
@@ -705,7 +713,7 @@ func TestGetAllGroupsForUser_FailsWhenProjectIDDoesNotExist(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(testDiscard{}, nil))
 	info := &tokenInfo{User: userKeystone{ID: "u1", Name: "user1"}}
 
-	_, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "bogus-id", info, logger)
+	_, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "bogus-id", false, info, logger)
 	if err == nil {
 		t.Fatalf("expected an error for a nonexistent project_id, got nil")
 	}
@@ -743,7 +751,7 @@ func TestGetAllGroupsForUser_ProjectIDCheckSkippedWhenAbsent(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(testDiscard{}, nil))
 	info := &tokenInfo{User: userKeystone{ID: "u1", Name: "user1"}}
 
-	if _, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "", info, logger); err != nil {
+	if _, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "", false, info, logger); err != nil {
 		t.Fatalf("getAllGroupsForUser error: %v", err)
 	}
 	if sawProjectsCall {
@@ -798,7 +806,7 @@ func TestGetAllGroupsForUser_LocalGroupCannotSpoofRoleGroup(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(testDiscard{}, nil))
 	info := &tokenInfo{User: userKeystone{ID: "u1", Name: "user1"}}
 
-	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "", info, logger)
+	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "", false, info, logger)
 	if err != nil {
 		t.Fatalf("getAllGroupsForUser error: %v", err)
 	}
@@ -828,7 +836,7 @@ func TestGetAllGroupsForUser_SSOGroupResolvedWithDomain(t *testing.T) {
 		} `json:"protocol"`
 	}{Groups: []keystoneGroup{{ID: "g-sso"}}}
 
-	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "", info, logger)
+	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "", false, info, logger)
 	if err != nil {
 		t.Fatalf("getAllGroupsForUser error: %v", err)
 	}
@@ -849,7 +857,7 @@ func TestGetAllGroupsForUser_SkipsGroupWithUnknownDomain(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(testDiscard{}, nil))
 	info := &tokenInfo{User: userKeystone{ID: "u1", Name: "user1"}}
 
-	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "", info, logger)
+	groups, err := getAllGroupsForUser(t.Context(), ts.Client(), ts.URL, "tok", "cust", "", false, info, logger)
 	if err != nil {
 		t.Fatalf("getAllGroupsForUser error: %v", err)
 	}

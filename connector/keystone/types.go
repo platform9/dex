@@ -9,6 +9,53 @@ type Config struct {
 	AdminPassword      string `json:"keystonePassword"`
 	InsecureSkipVerify bool   `json:"insecureSkipVerify"`
 	CustomerName       string `json:"customerName"`
+
+	// RootCA is the path to a PEM file of CA certificates to trust when
+	// talking to Keystone (e.g. a private CA in an air-gapped install).
+	// Added to the system trust store, not a replacement for it.
+	RootCA string `json:"rootCA,omitempty"`
+
+	// RootCAData is PEM-encoded CA certificates, given inline instead of as
+	// a file. Useful when the connector is created through the gRPC API by
+	// a process that can't place files in Dex's pod. Can be combined with
+	// RootCA; both are added to the system trust store.
+	RootCAData string `json:"rootCAData,omitempty"`
+
+	// UserDomainID is the Keystone domain end users sign in to when the
+	// request names none. Defaults to "default". Distinct from Domain,
+	// which is the admin service account's domain.
+	UserDomainID string `json:"userDomainID,omitempty"`
+
+	// AllowDomainInUsername lets users from other domains sign in from the
+	// web form by typing "name@domain", where domain is a Keystone domain
+	// name or ID. If the part after the last '@' is not a Keystone domain,
+	// the whole string is used as the username in UserDomainID, so
+	// email-style usernames keep working.
+	AllowDomainInUsername bool `json:"allowDomainInUsername,omitempty"`
+
+	// ServiceAccountScope is the scope of the service account's token.
+	// Empty (default) asks for an unscoped token, as before. "system" asks
+	// for a system-scoped token, which newer Keystone policies (PCD
+	// v2026.8 and later) require to list domains, users and role
+	// assignments. The account then needs a system role, e.g. reader.
+	ServiceAccountScope string `json:"serviceAccountScope,omitempty"`
+
+	// ShowDomainField adds a "Domain" field (name or ID) to the web login
+	// page, so users outside the default domain can sign in from the
+	// browser. Empty means UserDomainID. Off by default.
+	ShowDomainField bool `json:"showDomainField,omitempty"`
+
+	// HomeDomainGroup adds <customerName>-u-<domainID> to the groups, so an
+	// app can tell which domain (customer) the user belongs to even when
+	// the user has no role there. Off by default.
+	HomeDomainGroup bool `json:"homeDomainGroup,omitempty"`
+
+	// ExpandParentProjectRoles controls roles a user gets on a parent
+	// project with "inherit to projects". Off (default): one group for the
+	// parent project, as before. On: one group per sub-project, which is
+	// what Keystone means but can add many groups. Roles inherited from a
+	// domain always stay one domain group.
+	ExpandParentProjectRoles bool `json:"expandParentProjectRoles,omitempty"`
 }
 
 // FederationConfig holds the configuration parameters for Keystone federation connector.
@@ -30,6 +77,10 @@ type FederationConfig struct {
 	FederationAuthPath string `json:"federationAuthPath,omitempty"`
 	// TimeoutSeconds is the timeout for HTTP requests in seconds
 	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
+	// ServiceAccountScope: see Config.ServiceAccountScope.
+	ServiceAccountScope string `json:"serviceAccountScope,omitempty"`
+	// ExpandParentProjectRoles: see Config.ExpandParentProjectRoles.
+	ExpandParentProjectRoles bool `json:"expandParentProjectRoles,omitempty"`
 }
 
 // userKeystone represents a Keystone user
@@ -62,6 +113,13 @@ type loginRequestData struct {
 // auth represents the authentication part of a login request
 type auth struct {
 	Identity identity `json:"identity"`
+	// Scope is omitted for unscoped tokens.
+	Scope *authScope `json:"scope,omitempty"`
+}
+
+// authScope asks Keystone for a scoped token. Only system scope is used.
+type authScope struct {
+	System *systemScope `json:"system,omitempty"`
 }
 
 // identity represents the identity part of an authentication request
@@ -123,10 +181,30 @@ type groupsResponse struct {
 // userResponse represents a response containing user information
 type userResponse struct {
 	User struct {
-		Name  string `json:"name"`
-		Email string `json:"email"`
-		ID    string `json:"id"`
+		Name     string `json:"name"`
+		Email    string `json:"email"`
+		ID       string `json:"id"`
+		DomainID string `json:"domain_id"`
+		// Enabled is nil when Keystone omits it (treated as enabled).
+		Enabled *bool `json:"enabled,omitempty"`
 	} `json:"user"`
+}
+
+// keystoneDomainResponse is the body of GET /v3/domains/{id}.
+type keystoneDomainResponse struct {
+	Domain keystoneDomain `json:"domain"`
+}
+
+// keystoneDomainsResponse is the body of GET /v3/domains.
+type keystoneDomainsResponse struct {
+	Domains []keystoneDomain `json:"domains"`
+}
+
+// keystoneDomain is a Keystone domain as returned by the domains API.
+type keystoneDomain struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
 }
 
 // role represents a Keystone role
@@ -172,13 +250,28 @@ type roleAssignment struct {
 		Domain  *namedIdentifier `json:"domain,omitempty"`
 		System  *systemScope     `json:"system,omitempty"`
 	} `json:"scope"`
-	User identifierContainer `json:"user"`
-	Role namedIdentifier     `json:"role"`
+	User  identifierContainer `json:"user"`
+	Group identifierContainer `json:"group"`
+	Role  namedIdentifier     `json:"role"`
+	// Links.Assignment points at the stored assignment a row comes from. In
+	// effective mode, a row inherited from a domain points at
+	// .../OS-INHERIT/domains/<domainID>/.../inherited_to_projects.
+	Links struct {
+		Assignment string `json:"assignment"`
+	} `json:"links"`
 }
 
-// connectorData represents data stored with the connector
+// connectorData is stored with the refresh token.
+//
+// Token is kept only for federated (SSO) users, whose groups exist only in
+// their Keystone token. Password users are refreshed with the service
+// account, so their Keystone token is never stored: a refresh then doesn't
+// fail when that token expires, and no live Keystone credential sits in
+// Dex storage. Sessions written before this change may still carry a token
+// with Federated unset; see conn.Refresh.
 type connectorData struct {
-	Token string `json:"token"`
+	Token     string `json:"token,omitempty"`
+	Federated bool   `json:"federated,omitempty"`
 }
 
 // getRoleAssignmentsOptions represents options for getting role assignments
@@ -186,4 +279,7 @@ type getRoleAssignmentsOptions struct {
 	userID    string
 	groupID   string
 	projectID string // narrows the lookup to scope.project.id
+	// expandParentProjectRoles keeps roles inherited from a parent project
+	// as one row per sub-project instead of folding them back.
+	expandParentProjectRoles bool
 }
