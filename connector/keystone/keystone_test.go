@@ -35,9 +35,13 @@ var (
 	adminUser        = ""
 	adminPass        = ""
 	authTokenURL     = ""
-	usersURL         = ""
-	groupsURL        = ""
-	domainsURL       = ""
+	// liveSystemScope (DEX_KEYSTONE_SYSTEM_SCOPE=true) makes the live tests'
+	// admin token and connectors system-scoped, for Keystones such as PCD
+	// v2026.8 that refuse unscoped tokens for admin calls.
+	liveSystemScope = false
+	usersURL        = ""
+	groupsURL       = ""
+	domainsURL      = ""
 )
 
 type userReq struct {
@@ -78,6 +82,9 @@ func getAdminToken(t *testing.T, adminName, adminPass string) (token, id string)
 				},
 			},
 		},
+	}
+	if liveSystemScope {
+		jsonData.Scope = &authScope{System: &systemScope{All: true}}
 	}
 
 	body, err := json.Marshal(jsonData)
@@ -312,7 +319,7 @@ func TestIncorrectCredentialsLogin(t *testing.T) {
 	setupVariables(t)
 	c := conn{
 		client: http.DefaultClient,
-		Host:   keystoneAdminURL, Domain: domainKeystone{ID: testDomainID},
+		Host:   keystoneAdminURL, Domain: domainKeystone{ID: testDomainID}, SystemScope: liveSystemScope,
 		AdminUsername: adminUser, AdminPassword: adminPass,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -423,7 +430,7 @@ func TestValidUserLogin(t *testing.T) {
 
 			c := conn{
 				client: http.DefaultClient,
-				Host:   keystoneAdminURL, Domain: domainKeystone{ID: testDomainID},
+				Host:   keystoneAdminURL, Domain: domainKeystone{ID: testDomainID}, SystemScope: liveSystemScope,
 				AdminUsername: adminUser, AdminPassword: adminPass,
 				Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 			}
@@ -462,7 +469,7 @@ func TestUseRefreshToken(t *testing.T) {
 
 	c := conn{
 		client: http.DefaultClient,
-		Host:   keystoneAdminURL, Domain: domainKeystone{ID: testDomainID},
+		Host:   keystoneAdminURL, Domain: domainKeystone{ID: testDomainID}, SystemScope: liveSystemScope,
 		AdminUsername: adminUser, AdminPassword: adminPass,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -498,7 +505,7 @@ func TestUseRefreshTokenUserDeleted(t *testing.T) {
 
 	c := conn{
 		client: http.DefaultClient,
-		Host:   keystoneAdminURL, Domain: domainKeystone{ID: testDomainID},
+		Host:   keystoneAdminURL, Domain: domainKeystone{ID: testDomainID}, SystemScope: liveSystemScope,
 		AdminUsername: adminUser, AdminPassword: adminPass,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -530,7 +537,7 @@ func TestUseRefreshTokenGroupsChanged(t *testing.T) {
 
 	c := conn{
 		client: http.DefaultClient,
-		Host:   keystoneAdminURL, Domain: domainKeystone{ID: testDomainID},
+		Host:   keystoneAdminURL, Domain: domainKeystone{ID: testDomainID}, SystemScope: liveSystemScope,
 		AdminUsername: adminUser, AdminPassword: adminPass,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -584,7 +591,7 @@ func TestNoGroupsInScope(t *testing.T) {
 
 	c := conn{
 		client: http.DefaultClient,
-		Host:   keystoneAdminURL, Domain: domainKeystone{ID: testDomainID},
+		Host:   keystoneAdminURL, Domain: domainKeystone{ID: testDomainID}, SystemScope: liveSystemScope,
 		AdminUsername: adminUser, AdminPassword: adminPass,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -632,6 +639,7 @@ func setupVariables(t *testing.T) {
 		t.Skipf("variable %q not set, skipping keystone connector tests\n", keystoneAdminPassEnv)
 		return
 	}
+	liveSystemScope = os.Getenv("DEX_KEYSTONE_SYSTEM_SCOPE") == "true"
 	authTokenURL = keystoneURL + "/v3/auth/tokens/"
 	usersURL = keystoneAdminURL + "/v3/users/"
 	groupsURL = keystoneAdminURL + "/v3/groups/"
