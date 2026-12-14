@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dexidp/dex/server/internal"
@@ -210,4 +212,41 @@ func TestRefreshTokenExpirationScenarios(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Connector data can hold a user's Keystone token, so it must stay out of the debug log.
+func TestRefreshDoesNotLogConnectorData(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	httpServer, s := newTestServer(ctx, t, nil)
+	defer httpServer.Close()
+
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	mockRefreshTokenTestStorage(t, s.storage, false)
+
+	tokenData, err := internal.Marshal(&internal.RefreshToken{RefreshId: "test", Token: "bar"})
+	require.NoError(t, err)
+
+	v := url.Values{}
+	v.Add("grant_type", "refresh_token")
+	v.Add("refresh_token", tokenData)
+
+	u := s.issuerURL
+	u.Path = path.Join(u.Path, "/token")
+	req, err := http.NewRequest("POST", u.String(), bytes.NewBufferString(v.Encode()))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; param=value")
+	req.SetBasicAuth("test", "barfoo")
+
+	rr := httptest.NewRecorder()
+	s.ServeHTTP(rr, req)
+	require.Equal(t, 200, rr.Code)
+
+	// The stored connector data is {"some":"data"}, 15 bytes.
+	assert.Contains(t, logs.String(), "connector_data_len=15")
+	assert.NotContains(t, logs.String(), "connector_data=")
+	assert.NotContains(t, logs.String(), "some")
 }

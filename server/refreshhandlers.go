@@ -191,7 +191,8 @@ func (s *Server) refreshWithConnector(ctx context.Context, rCtx *refreshContext,
 	if refreshConn, ok := rCtx.connector.Connector.(connector.RefreshConnector); ok {
 		// Set connector data to the one received from an offline session
 		ident.ConnectorData = rCtx.connectorData
-		s.logger.Debug("connector data before refresh", "connector_data", ident.ConnectorData)
+		// Connector data can hold a user's Keystone token, so log only its size.
+		s.logger.Debug("connector data before refresh", "connector_data_len", len(ident.ConnectorData))
 
 		newIdent, err := refreshConn.Refresh(ctx, parseScopes(rCtx.scopes), ident)
 		if err != nil {
@@ -216,7 +217,7 @@ func (s *Server) updateOfflineSession(ctx context.Context, refresh *storage.Refr
 			old.ConnectorData = ident.ConnectorData
 		}
 
-		s.logger.DebugContext(ctx, "saved connector data", "user_id", ident.UserID, "connector_data", ident.ConnectorData)
+		s.logger.DebugContext(ctx, "saved connector data", "user_id", ident.UserID, "connector_data_len", len(ident.ConnectorData))
 
 		return old, nil
 	}
