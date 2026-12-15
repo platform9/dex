@@ -425,6 +425,14 @@ func (r responseTest) run(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn.now = func() time.Time { return now }
+	// Pin the validator inside the fixture cert's validity window so expiry doesn't fail the test.
+	if conn.validator != nil {
+		cert, err := loadCert(r.caFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.validator.Clock = dsig.NewFakeClockAt(cert.NotBefore.Add(time.Hour))
+	}
 	resp, err := os.ReadFile(r.respFile)
 	if err != nil {
 		t.Fatal(err)
