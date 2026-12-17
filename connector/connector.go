@@ -35,6 +35,16 @@ type Scopes struct {
 	// MFACode, if set, is a second-factor passcode (e.g. TOTP) supplied
 	// alongside the password, for connectors that support MFA.
 	MFACode string
+
+	// Domain, if set, is what the user typed in the login page's domain
+	// field (a domain name or ID), for connectors that show one.
+	Domain string
+}
+
+// DomainFieldConnector is an optional interface for password connectors
+// that want a "Domain" field on the web login page.
+type DomainFieldConnector interface {
+	ShowDomainField() bool
 }
 
 // Identity represents the ID Token claims supported by the server.
