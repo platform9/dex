@@ -157,7 +157,6 @@ func (p *conn) Login(ctx context.Context, scopes connector.Scopes, username, pas
 		}
 		t, err := getServiceAccountToken(ctx, p.client, p.Host, p.AdminUsername, p.AdminPassword, p.Domain, p.SystemScope)
 		if err != nil {
-			p.Logger.Error("failed to obtain admin token", "error", err)
 			return "", err
 		}
 		adminToken = t
@@ -226,8 +225,7 @@ func (p *conn) Login(ctx context.Context, scopes connector.Scopes, username, pas
 	}
 	connData, err := json.Marshal(data)
 	if err != nil {
-		p.Logger.Error("failed to marshal connector data", "error", err)
-		return identity, false, err
+		return identity, false, fmt.Errorf("keystone: marshal connector data: %w", err)
 	}
 	identity.ConnectorData = connData
 
@@ -249,7 +247,6 @@ func (p *conn) Refresh(
 ) (connector.Identity, error) {
 	token, err := getServiceAccountToken(ctx, p.client, p.Host, p.AdminUsername, p.AdminPassword, p.Domain, p.SystemScope)
 	if err != nil {
-		p.Logger.Error("failed to obtain admin token", "error", err)
 		return identity, err
 	}
 
@@ -258,11 +255,9 @@ func (p *conn) Refresh(
 		return identity, err
 	}
 	if user == nil {
-		p.Logger.Error("user does not exist", "userID", identity.UserID)
 		return identity, fmt.Errorf("keystone: user %q does not exist", identity.UserID)
 	}
 	if user.User.Enabled != nil && !*user.User.Enabled {
-		p.Logger.Info("user is disabled", "userID", identity.UserID)
 		return identity, fmt.Errorf("keystone: user %q is disabled", identity.UserID)
 	}
 
@@ -275,8 +270,7 @@ func (p *conn) Refresh(
 	var data connectorData
 	if len(identity.ConnectorData) > 0 {
 		if err := json.Unmarshal(identity.ConnectorData, &data); err != nil {
-			p.Logger.Error("failed to unmarshal connector data", "error", err)
-			return identity, err
+			return identity, fmt.Errorf("keystone: unmarshal connector data: %w", err)
 		}
 	}
 	// A stored token carries things like SSO groups which are not present
@@ -462,7 +456,6 @@ func (p *conn) authenticate(ctx context.Context, username, pass string, domain d
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		p.Logger.Error("keystone authentication request failed", "error", err)
 		return "", nil, fmt.Errorf("keystone login: request failed: %w", err)
 	}
 	defer resp.Body.Close()
@@ -483,6 +476,7 @@ func (p *conn) authenticate(ctx context.Context, username, pass string, domain d
 		return "", nil, connector.ErrMFARequired
 	case resp.StatusCode/100 != 2:
 		// Keep the Keystone URL out of the error: it is shown to the user.
+		// It is logged here instead, the only place it appears.
 		p.Logger.Error("keystone login failed", "statusCode", resp.StatusCode, "url", authTokenURL)
 		return "", nil, fmt.Errorf("keystone login: unexpected status %d", resp.StatusCode)
 	case resp.StatusCode != http.StatusCreated:
@@ -496,8 +490,7 @@ func (p *conn) authenticate(ctx context.Context, username, pass string, domain d
 	tokenResp := &tokenResponse{}
 	err = json.Unmarshal(data, tokenResp)
 	if err != nil {
-		p.Logger.Error("invalid token response", "error", err)
-		return "", nil, err
+		return "", nil, fmt.Errorf("keystone login: invalid token response: %w", err)
 	}
 	return token, &tokenResp.Token, nil
 }
@@ -545,7 +538,7 @@ func getServiceAccountToken(ctx context.Context, client *http.Client, baseURL, a
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("keystone: error %v", err)
+		return "", fmt.Errorf("keystone: service account login: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -642,7 +635,7 @@ func getUserLocalGroups(ctx context.Context, client *http.Client, baseURL, userI
 // dropImpliedRoles). Keystone rejects "effective" together
 // with group.id, so group lookups (used for SSO groups, which Keystone
 // can't expand) stay direct-only.
-func getRoleAssignments(ctx context.Context, client *http.Client, baseURL, token string, opts getRoleAssignmentsOptions, logger *slog.Logger) ([]roleAssignment, error) {
+func getRoleAssignments(ctx context.Context, client *http.Client, baseURL, token string, opts getRoleAssignmentsOptions) ([]roleAssignment, error) {
 	endpoint, err := url.JoinPath(baseURL, "v3", "role_assignments")
 	if err != nil {
 		return nil, err
@@ -660,7 +653,6 @@ func getRoleAssignments(ctx context.Context, client *http.Client, baseURL, token
 	}{}
 	status, err := getJSON(ctx, client, endpoint, token, &roleAssignmentResp)
 	if err != nil {
-		logger.Error("failed to fetch role assignments", "error", err)
 		return nil, err
 	}
 	if status != http.StatusOK {
@@ -960,10 +952,9 @@ func getAllGroupsForUser(ctx context.Context, client *http.Client, baseURL, toke
 		userID:                   tokenInfo.User.ID,
 		projectID:                projectID,
 		expandParentProjectRoles: expandParentProjectRoles,
-	}, logger)
+	})
 	if err != nil {
-		logger.Error("failed to fetch role assignments for user", "userID", tokenInfo.User.ID, "error", err)
-		return userGroups, err
+		return userGroups, fmt.Errorf("keystone: role assignments for user %q: %w", tokenInfo.User.ID, err)
 	}
 	roleAssignments = append(roleAssignments, localUserRoleAssignments...)
 
@@ -976,8 +967,7 @@ func getAllGroupsForUser(ctx context.Context, client *http.Client, baseURL, toke
 	case errors.Is(err, errSystemRolesForbidden):
 		logger.Warn("service account may not list system role assignments; system-role groups omitted (grant it permission to list role assignments with scope.system=all to include them)", "userID", tokenInfo.User.ID)
 	case err != nil:
-		logger.Error("failed to fetch system role assignments", "userID", tokenInfo.User.ID, "error", err)
-		return userGroups, err
+		return userGroups, fmt.Errorf("keystone: system role assignments for user %q: %w", tokenInfo.User.ID, err)
 	}
 	roleAssignments = append(roleAssignments, systemRoleAssignments...)
 
@@ -986,10 +976,9 @@ func getAllGroupsForUser(ctx context.Context, client *http.Client, baseURL, toke
 		groupRoleAssignments, err := getRoleAssignments(ctx, client, baseURL, token, getRoleAssignmentsOptions{
 			groupID:   groupID,
 			projectID: projectID,
-		}, logger)
+		})
 		if err != nil {
-			logger.Error("failed to fetch role assignments for group", "groupID", groupID, "error", err)
-			return userGroups, err
+			return userGroups, fmt.Errorf("keystone: role assignments for group %q: %w", groupID, err)
 		}
 		roleAssignments = append(roleAssignments, groupRoleAssignments...)
 	}

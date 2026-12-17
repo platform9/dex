@@ -31,12 +31,10 @@ func TestGetRoleAssignments_IncludeNames(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	logger := slog.New(slog.NewTextHandler(testDiscard{}, nil))
-
-	if _, err := getRoleAssignments(t.Context(), ts.Client(), ts.URL, "tok", getRoleAssignmentsOptions{userID: "u1"}, logger); err != nil {
+	if _, err := getRoleAssignments(t.Context(), ts.Client(), ts.URL, "tok", getRoleAssignmentsOptions{userID: "u1"}); err != nil {
 		t.Fatalf("getRoleAssignments (userID) error: %v", err)
 	}
-	if _, err := getRoleAssignments(t.Context(), ts.Client(), ts.URL, "tok", getRoleAssignmentsOptions{groupID: "g1"}, logger); err != nil {
+	if _, err := getRoleAssignments(t.Context(), ts.Client(), ts.URL, "tok", getRoleAssignmentsOptions{groupID: "g1"}); err != nil {
 		t.Fatalf("getRoleAssignments (groupID) error: %v", err)
 	}
 
@@ -70,9 +68,7 @@ func TestGetRoleAssignments_ProjectIDFilter(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	logger := slog.New(slog.NewTextHandler(testDiscard{}, nil))
-
-	ras, err := getRoleAssignments(t.Context(), ts.Client(), ts.URL, "tok", getRoleAssignmentsOptions{userID: "u1", projectID: "proj-1"}, logger)
+	ras, err := getRoleAssignments(t.Context(), ts.Client(), ts.URL, "tok", getRoleAssignmentsOptions{userID: "u1", projectID: "proj-1"})
 	if err != nil {
 		t.Fatalf("getRoleAssignments (userID+projectID) error: %v", err)
 	}
@@ -123,8 +119,7 @@ func TestGetRoleAssignments_ProjectIDDropsOtherProjects(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	logger := slog.New(slog.NewTextHandler(testDiscard{}, nil))
-	ras, err := getRoleAssignments(t.Context(), ts.Client(), ts.URL, "tok", getRoleAssignmentsOptions{userID: "u1", projectID: "proj-1"}, logger)
+	ras, err := getRoleAssignments(t.Context(), ts.Client(), ts.URL, "tok", getRoleAssignmentsOptions{userID: "u1", projectID: "proj-1"})
 	if err != nil {
 		t.Fatalf("getRoleAssignments error: %v", err)
 	}
@@ -149,8 +144,7 @@ func TestGetRoleAssignments_NoFilteringWithoutProjectID(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	logger := slog.New(slog.NewTextHandler(testDiscard{}, nil))
-	ras, err := getRoleAssignments(t.Context(), ts.Client(), ts.URL, "tok", getRoleAssignmentsOptions{userID: "u1"}, logger)
+	ras, err := getRoleAssignments(t.Context(), ts.Client(), ts.URL, "tok", getRoleAssignmentsOptions{userID: "u1"})
 	if err != nil {
 		t.Fatalf("getRoleAssignments error: %v", err)
 	}
