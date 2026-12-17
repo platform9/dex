@@ -256,8 +256,11 @@ type roleAssignment struct {
 	// Links.Assignment points at the stored assignment a row comes from. In
 	// effective mode, a row inherited from a domain points at
 	// .../OS-INHERIT/domains/<domainID>/.../inherited_to_projects.
+	// Links.PriorRole is set only on rows that effective mode added for an
+	// implied role (e.g. member, implied by admin).
 	Links struct {
 		Assignment string `json:"assignment"`
+		PriorRole  string `json:"prior_role,omitempty"`
 	} `json:"links"`
 }
 

@@ -637,7 +637,9 @@ func getUserLocalGroups(ctx context.Context, client *http.Client, baseURL, userI
 // back into one domain row (see collapseDomainInherited), and rows inherited
 // from a parent project into one row for that parent unless
 // opts.expandParentProjectRoles is set (see collapseParentInherited), so
-// both give the same groups as the non-effective listing did. Keystone rejects "effective" together
+// both give the same groups as the non-effective listing did. Effective mode
+// also adds a row for every implied role; those are dropped (see
+// dropImpliedRoles). Keystone rejects "effective" together
 // with group.id, so group lookups (used for SSO groups, which Keystone
 // can't expand) stay direct-only.
 func getRoleAssignments(ctx context.Context, client *http.Client, baseURL, token string, opts getRoleAssignmentsOptions, logger *slog.Logger) ([]roleAssignment, error) {
@@ -667,6 +669,7 @@ func getRoleAssignments(ctx context.Context, client *http.Client, baseURL, token
 
 	assignments := roleAssignmentResp.RoleAssignments
 	if len(opts.userID) > 0 {
+		assignments = dropImpliedRoles(assignments)
 		assignments = collapseDomainInherited(assignments)
 		if !opts.expandParentProjectRoles {
 			assignments = collapseParentInherited(assignments)
@@ -676,6 +679,24 @@ func getRoleAssignments(ctx context.Context, client *http.Client, baseURL, token
 		return assignments, nil
 	}
 	return filterByProject(assignments, opts.projectID), nil
+}
+
+// dropImpliedRoles removes the rows effective mode adds for implied roles
+// (Keystone role inference rules; in PCD admin implies manager, member,
+// reader and the load-balancer roles). Keystone marks them with
+// links.prior_role. Only the roles actually assigned become groups, as with
+// the non-effective listing; otherwise one admin role would give six groups
+// per project and bloat the token. A role that is assigned directly and is
+// also implied keeps its own row.
+func dropImpliedRoles(assignments []roleAssignment) []roleAssignment {
+	out := make([]roleAssignment, 0, len(assignments))
+	for _, ra := range assignments {
+		if ra.Links.PriorRole != "" {
+			continue
+		}
+		out = append(out, ra)
+	}
+	return out
 }
 
 // collapseDomainInherited turns effective-mode rows that come from a role
