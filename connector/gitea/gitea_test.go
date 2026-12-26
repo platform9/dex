@@ -106,6 +106,25 @@ func TestRefreshUpstreamRejection(t *testing.T) {
 	}
 }
 
+// TestRefreshWithoutRefreshToken verifies that a refresh is refused with
+// connector.ErrNoRefreshToken when the stored access token has expired and Gitea
+// issued no refresh token.
+func TestRefreshWithoutRefreshToken(t *testing.T) {
+	c := giteaConnector{}
+	connData, err := json.Marshal(connectorData{
+		AccessToken: "access-token",
+		Expiry:      time.Now().Add(-time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = c.Refresh(t.Context(), connector.Scopes{OfflineAccess: true}, connector.Identity{ConnectorData: connData})
+	if !errors.Is(err, connector.ErrNoRefreshToken) {
+		t.Fatalf("expected connector.ErrNoRefreshToken, got %v", err)
+	}
+}
+
 type trackingBody struct {
 	io.Reader
 	closed bool
