@@ -92,3 +92,29 @@ func TestShowDomainField(t *testing.T) {
 		}
 	}
 }
+
+func TestPrompt(t *testing.T) {
+	tests := []struct {
+		name                  string
+		allowDomainInUsername bool
+		want                  string
+	}{
+		{
+			name: "default",
+			want: "username",
+		},
+		{
+			name:                  "allowDomainInUsername",
+			allowDomainInUsername: true,
+			want:                  "username (or username@domain)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &conn{AllowDomainInUsername: tt.allowDomainInUsername}
+			if got := p.Prompt(); got != tt.want {
+				t.Errorf("Prompt() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
