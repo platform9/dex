@@ -235,11 +235,13 @@ func (p *conn) Login(ctx context.Context, scopes connector.Scopes, username, pas
 // ShowDomainField implements connector.DomainFieldConnector.
 func (p *conn) ShowDomainField() bool { return p.DomainField }
 
+// Prompt is lowercase because the login page also uses it mid-sentence
+// ("Invalid username and password.").
 func (p *conn) Prompt() string {
 	if p.AllowDomainInUsername {
-		return "Username (or username@domain)"
+		return "username (or username@domain)"
 	}
-	return "Username"
+	return "username"
 }
 
 func (p *conn) Refresh(
