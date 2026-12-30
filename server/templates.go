@@ -291,19 +291,27 @@ func (t *templates) login(r *http.Request, w http.ResponseWriter, connectors []c
 	return renderTemplate(w, t.loginTmpl, data)
 }
 
-func (t *templates) password(r *http.Request, w http.ResponseWriter, postURL, lastUsername, usernamePrompt string, lastWasInvalid, mfaRequired bool, backLink string) error {
+// passwordDomainField is the optional "Domain" field on the login page.
+type passwordDomainField struct {
+	Show bool
+	Last string // what the user typed last time
+}
+
+func (t *templates) password(r *http.Request, w http.ResponseWriter, postURL, lastUsername, usernamePrompt string, lastWasInvalid, mfaRequired bool, backLink string, domain passwordDomainField) error {
 	if lastWasInvalid {
 		w.WriteHeader(http.StatusUnauthorized)
 	}
 	data := struct {
-		PostURL        string
-		BackLink       string
-		Username       string
-		UsernamePrompt string
-		Invalid        bool
-		MFARequired    bool
-		ReqPath        string
-	}{postURL, backLink, lastUsername, usernamePrompt, lastWasInvalid, mfaRequired, r.URL.Path}
+		PostURL         string
+		BackLink        string
+		Username        string
+		UsernamePrompt  string
+		Invalid         bool
+		MFARequired     bool
+		ReqPath         string
+		ShowDomainField bool
+		Domain          string
+	}{postURL, backLink, lastUsername, usernamePrompt, lastWasInvalid, mfaRequired, r.URL.Path, domain.Show, domain.Last}
 	return renderTemplate(w, t.passwordTmpl, data)
 }
 

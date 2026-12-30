@@ -27,6 +27,9 @@ var (
 
 // Validate returns error if config is invalid.
 func (c *FederationConfig) Validate() error {
+	if _, err := parseServiceAccountScope(c.ServiceAccountScope); err != nil {
+		return err
+	}
 	var missing []string
 
 	if c.Domain == "" {
@@ -117,12 +120,12 @@ func (c *FederationConnector) HandleCallback(scopes connector.Scopes, r *http.Re
 	if scopes.Groups {
 		c.logger.Debug("groups scope requested, fetching groups")
 		var err error
-		adminToken, err := getAdminTokenUnscoped(r.Context(), c.client, c.cfg.Host, c.cfg.AdminUsername, c.cfg.AdminPassword, domainKeystone{Name: c.cfg.Domain})
+		adminToken, err := getServiceAccountToken(r.Context(), c.client, c.cfg.Host, c.cfg.AdminUsername, c.cfg.AdminPassword, domainKeystone{Name: c.cfg.Domain}, c.cfg.ServiceAccountScope == serviceAccountScopeSystem)
 		if err != nil {
 			c.logger.Error("failed to obtain admin token", "error", err)
 			return identity, err
 		}
-		identity.Groups, err = getAllGroupsForUser(r.Context(), c.client, c.cfg.Host, adminToken, c.cfg.CustomerName, scopes.ProjectID, tokenInfo, c.logger)
+		identity.Groups, err = getAllGroupsForUser(r.Context(), c.client, c.cfg.Host, adminToken, c.cfg.CustomerName, scopes.ProjectID, c.cfg.ExpandParentProjectRoles, tokenInfo, c.logger)
 		if err != nil {
 			return connector.Identity{}, err
 		}
@@ -139,7 +142,7 @@ func (c *FederationConnector) HandleCallback(scopes connector.Scopes, r *http.Re
 		identity.EmailVerified = true
 	}
 
-	data := connectorData{Token: ksToken}
+	data := connectorData{Token: ksToken, Federated: true}
 	connData, err := json.Marshal(data)
 	if err != nil {
 		c.logger.Error("failed to marshal connector data", "error", err)
@@ -225,7 +228,7 @@ func (c *FederationConnector) Refresh(
 ) (connector.Identity, error) {
 	c.logger.Info("refresh called", "userID", identity.UserID)
 
-	adminToken, err := getAdminTokenUnscoped(ctx, c.client, c.cfg.Host, c.cfg.AdminUsername, c.cfg.AdminPassword, domainKeystone{Name: c.cfg.Domain})
+	adminToken, err := getServiceAccountToken(ctx, c.client, c.cfg.Host, c.cfg.AdminUsername, c.cfg.AdminPassword, domainKeystone{Name: c.cfg.Domain}, c.cfg.ServiceAccountScope == serviceAccountScopeSystem)
 	if err != nil {
 		c.logger.Error("failed to obtain admin token for refresh", "error", err)
 		return identity, err
@@ -240,6 +243,10 @@ func (c *FederationConnector) Refresh(
 	if user == nil {
 		c.logger.Error("user does not exist", "userID", identity.UserID)
 		return identity, fmt.Errorf("keystone federation: user %q does not exist", identity.UserID)
+	}
+	if user.User.Enabled != nil && !*user.User.Enabled {
+		c.logger.Info("user is disabled", "userID", identity.UserID)
+		return identity, fmt.Errorf("keystone federation: user %q is disabled", identity.UserID)
 	}
 
 	tokenInfo := &tokenInfo{
@@ -256,23 +263,24 @@ func (c *FederationConnector) Refresh(
 		return identity, err
 	}
 
-	// If we have a stored token, try to use it to get token info
+	// The stored token is the only source of the user's SSO groups. If it
+	// can no longer be read (expired or revoked), refreshing without it
+	// would silently drop those groups, so ask the user to sign in again.
 	if len(data.Token) > 0 {
 		c.logger.Debug("using stored token to get token info")
 		tokenInfoFromStored, err := getTokenInfo(ctx, c.client, c.cfg.Host, data.Token, c.logger)
-		if err == nil {
-			// Only use the stored token info if we could retrieve it successfully
-			tokenInfo = tokenInfoFromStored
-		} else {
-			c.logger.Warn("could not get token info from stored token", "error", err)
+		if err != nil {
+			c.logger.Info("stored keystone token unusable, sign-in required", "userID", identity.UserID, "error", err)
+			return identity, fmt.Errorf("keystone federation: session for %q expired, sign in again: %w", identity.UserID, err)
 		}
+		tokenInfo = tokenInfoFromStored
 	}
 
 	// If groups scope is requested, refresh the groups
 	if scopes.Groups {
 		c.logger.Info("refreshing groups", "userID", identity.UserID)
 		var err error
-		identity.Groups, err = getAllGroupsForUser(ctx, c.client, c.cfg.Host, adminToken, c.cfg.CustomerName, scopes.ProjectID, tokenInfo, c.logger)
+		identity.Groups, err = getAllGroupsForUser(ctx, c.client, c.cfg.Host, adminToken, c.cfg.CustomerName, scopes.ProjectID, c.cfg.ExpandParentProjectRoles, tokenInfo, c.logger)
 		if err != nil {
 			c.logger.Error("failed to get groups", "userID", identity.UserID, "error", err)
 			return identity, err
