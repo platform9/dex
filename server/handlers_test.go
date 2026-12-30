@@ -437,6 +437,73 @@ func TestHandlePassword(t *testing.T) {
 	}
 }
 
+// Public clients are not authenticated by secret: whatever client_secret an older
+// caller still sends must be ignored. Confidential clients keep the strict check.
+func TestHandleToken_ClientSecretCheck(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tests := []struct {
+		name      string
+		clientID  string
+		secret    string
+		basicAuth bool
+		wantCode  int
+	}{
+		{name: "public client, no secret", clientID: "public-client", wantCode: http.StatusOK},
+		{name: "public client, old secret still sent", clientID: "public-client", secret: "old-secret", wantCode: http.StatusOK},
+		{name: "public client, empty secret in basic auth", clientID: "public-client", basicAuth: true, wantCode: http.StatusOK},
+		{name: "confidential client, right secret", clientID: "test", secret: "barfoo", wantCode: http.StatusOK},
+		{name: "confidential client, wrong secret", clientID: "test", secret: "wrong", wantCode: http.StatusUnauthorized},
+		{name: "confidential client, no secret", clientID: "test", wantCode: http.StatusUnauthorized},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			httpServer, s := newTestServer(ctx, t, func(c *Config) {
+				c.DefaultPasswordConnector = "test"
+				c.PasswordConnector = "test"
+				c.Now = time.Now
+			})
+			defer httpServer.Close()
+
+			mockConnectorDataTestStorage(t, s.storage)
+			require.NoError(t, s.storage.CreateClient(ctx, storage.Client{
+				ID:           "public-client",
+				Name:         "public client",
+				Public:       true,
+				RedirectURIs: []string{"http://localhost:8000"},
+			}))
+
+			u, err := url.Parse(s.issuerURL.String())
+			require.NoError(t, err)
+			u.Path = path.Join(u.Path, "/token")
+
+			v := url.Values{}
+			v.Add("grant_type", "password")
+			v.Add("scope", "openid")
+			v.Add("username", "test")
+			v.Add("password", "test")
+			if !tc.basicAuth {
+				v.Add("client_id", tc.clientID)
+				if tc.secret != "" {
+					v.Add("client_secret", tc.secret)
+				}
+			}
+
+			req, err := http.NewRequest(http.MethodPost, u.String(), bytes.NewBufferString(v.Encode()))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if tc.basicAuth {
+				req.SetBasicAuth(tc.clientID, tc.secret)
+			}
+
+			rr := httptest.NewRecorder()
+			s.ServeHTTP(rr, req)
+			require.Equal(t, tc.wantCode, rr.Code, rr.Body.String())
+		})
+	}
+}
+
 func TestHandlePasswordGrant_DomainAndProjectID(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
